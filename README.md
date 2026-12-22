@@ -60,6 +60,8 @@ pipx install git+https://github.com/espi0207/lan-radar
 lan-radar                   # revisa la red del wifi
 lan-radar --detalle         # con la ficha completa de cada aparato
 lan-radar --rapido          # sin mirar puertos ni páginas web (más rápido)
+lan-radar --vigilar         # se queda mirando y avisa si entra un aparato nuevo
+lan-radar --vigilar 5       # lo mismo, cada 5 minutos (si no, cada 10)
 lan-radar --json casa.json  # guardarlo todo (con - lo saca por pantalla)
 
 lan-radar --nombrar 192.168.1.60 "Enchufe de la cafetera"   # por IP o por MAC
