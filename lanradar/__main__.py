@@ -7,8 +7,10 @@ import json
 import os
 import sys
 import textwrap
+import time
+from datetime import datetime
 
-from . import __version__, arp, demo, net
+from . import __version__, arp, demo, net, notify
 from .ansi import clean, paint
 from .device import ALTA, MEDIA
 from .history import History, network_key
@@ -83,14 +85,48 @@ def print_result(result: Result, detail: bool) -> None:
             print(f"  … y {len(result.missing) - 8} más")
 
 
-def run_scan(args: argparse.Namespace) -> int:
+def pick_network(red: str | None) -> net.LocalNet | None:
+    """La red que se pide o, si no se pide ninguna, la del wifi. None si no hay ninguna."""
     locals_ = net.local_networks()
-    if args.red:
-        local = net.choose_target(net.parse_network(args.red), locals_)
-    elif locals_:
-        local = locals_[0]
-        local = net.choose_target(net.default_target(local), [local])
-    else:
+    if red:
+        return net.choose_target(net.parse_network(red), locals_)
+    return net.choose_target(net.default_target(locals_[0]), locals_[:1]) if locals_ else None
+
+
+def run_watch(args: argparse.Namespace, sleep=time.sleep, rounds: int | None = None) -> int:
+    """Una pasada rápida cada tantos minutos; avisa cuando entra un aparato que no conocía."""
+    print(paint(f"Vigilando la red: una pasada cada {args.vigilar} min. Ctrl+C para parar.", "bold"))
+    done = 0
+    while rounds is None or done < rounds:
+        if done:
+            sleep(args.vigilar * 60)
+        done += 1
+        now = f"{datetime.now():%H:%M}"
+        try:
+            local = pick_network(args.red)
+            if local is None:
+                print(paint(f"{now}  sin red, lo vuelvo a intentar luego", "gray"), flush=True)
+                continue
+            # rápido (sin puertos): cada pocos minutos no hace falta más, y molesta menos a los aparatos
+            result = scan(local, services=False, history=History())
+        except OSError as exc:  # el wifi se cae un momento, o el portátil acaba de despertar
+            print(paint(f"{now}  no he podido mirar: {exc.strerror or exc}", "yellow"), flush=True)
+            continue
+        if result.first_scan:
+            print(f"{now}  {len(result.devices)} aparatos. Es la primera vez: a partir de ahora aviso de los nuevos.")
+        new = [d for d in result.devices if d.is_new]
+        for device in new:
+            what = f"{clean(display_name(device))} ({device.kind_label()}, {device.ip}, {device.mac or 'sin MAC'})"
+            print(paint(f"{now}  NUEVO: {what}", "green", "bold"), flush=True)
+            notify.send("Aparato nuevo en tu wifi", what)
+        if not new and not result.first_scan:
+            print(paint(f"{now}  {len(result.devices)} aparatos, ninguno nuevo", "gray"), flush=True)
+    return 0
+
+
+def run_scan(args: argparse.Namespace) -> int:
+    local = pick_network(args.red)
+    if local is None:
         print("No encuentro ninguna red privada en este ordenador. ¿Está conectado al wifi?", file=sys.stderr)
         return 2
     quiet = args.json == "-"
@@ -163,6 +199,12 @@ def run_networks() -> int:
     return 0
 
 
+def minutes(text: str) -> int:
+    if not text.isdigit() or not 1 <= int(text) <= 1440:
+        raise argparse.ArgumentTypeError("tienen que ser entre 1 y 1440 minutos")
+    return int(text)
+
+
 def main(argv: list[str] | None = None) -> int:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(errors="replace")  # que un nombre raro no tire el programa en Windows
@@ -179,6 +221,14 @@ def main(argv: list[str] | None = None) -> int:
     action.add_argument(
         "--nombrar", nargs=2, metavar=("IP_O_MAC", "NOMBRE"), help='ponerle nombre a un aparato (o quitárselo con "")'
     )
+    action.add_argument(
+        "--vigilar",
+        nargs="?",
+        const=10,
+        type=minutes,
+        metavar="MINUTOS",
+        help="quedarse mirando y avisar si entra un aparato nuevo (cada 10 minutos si no se dice otra cosa)",
+    )
     parser.add_argument("--detalle", action="store_true", help="la ficha completa de cada aparato")
     parser.add_argument("--rapido", action="store_true", help="sin mirar puertos ni páginas web (más rápido)")
     parser.add_argument("--json", metavar="ARCHIVO", help="guardarlo todo en JSON (- para sacarlo por pantalla)")
@@ -194,6 +244,8 @@ def main(argv: list[str] | None = None) -> int:
             return run_networks()
         if args.nombrar:
             return run_rename(args)
+        if args.vigilar:
+            return run_watch(args)
         return run_scan(args)
     except net.NotAllowed as exc:
         print(f"No reviso esa red: {exc}.", file=sys.stderr)

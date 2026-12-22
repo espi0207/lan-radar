@@ -150,6 +150,10 @@ IPHONES = {
     "iPhone17,1": "iPhone 16 Pro",
     "iPhone17,2": "iPhone 16 Pro Max",
     "iPhone17,5": "iPhone 16e",
+    "iPhone18,3": "iPhone 17",
+    "iPhone18,1": "iPhone 17 Pro",
+    "iPhone18,2": "iPhone 17 Pro Max",
+    "iPhone18,4": "iPhone Air",
 }
 _APPLE_ID = re.compile(r"^([A-Za-z]+)(\d+,\d+)$")
 
