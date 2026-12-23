@@ -6,6 +6,7 @@ Necesita Linux y ser root (crea "namespaces" de red), así que solo se hace si s
 La CI la hace en cada cambio.
 """
 
+import argparse
 import ipaddress
 import os
 import subprocess
@@ -17,6 +18,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).parent / "e2e"))
 import fake_lan  # noqa: E402
 
+from lanradar import __main__ as cli  # noqa: E402
 from lanradar import net, scan  # noqa: E402
 from lanradar.catalog import CAMERA, COMPUTER, MOBILE, PRINTER, ROUTER, SMART_HOME, STREAMER, TV  # noqa: E402
 from lanradar.history import History  # noqa: E402
@@ -98,3 +100,30 @@ def test_la_orden_entera(lan, tmp_path):
 
     second = subprocess.run(run, capture_output=True, text=True, env=env, timeout=120)
     assert second.returncode == 0 and "← nuevo" not in second.stdout  # la segunda vez, nada es nuevo
+
+
+def test_vigilar_avisa_del_que_entra(lan, tmp_path, monkeypatch, capsys):
+    """La tele está apagada en la primera pasada y se enciende antes de la segunda."""
+    monkeypatch.setenv("LANRADAR_HOME", str(tmp_path))
+    monkeypatch.setenv("NO_COLOR", "1")
+    sent = []
+    monkeypatch.setattr(cli.notify, "send", lambda title, text: sent.append((title, text)))
+    tv_ip, tv_mac = fake_lan.DEVICES["tv"]
+    cable = f"lrv{list(fake_lan.DEVICES).index('tv')}"
+
+    def turn_on(_seconds):
+        fake_lan.sh("ip", "link", "set", cable, "up")
+
+    fake_lan.sh("ip", "link", "set", cable, "down")
+    fake_lan.sh("ip", "neigh", "flush", "dev", fake_lan.BRIDGE)
+    args = argparse.Namespace(vigilar=1, red=fake_lan.NETWORK)
+    try:
+        assert cli.run_watch(args, sleep=turn_on, rounds=3) == 0
+    finally:
+        turn_on(0)
+    lines = capsys.readouterr().out.splitlines()
+    assert "9 aparatos" in lines[1]  # ocho y este ordenador
+    assert [line for line in lines if "NUEVO" in line] == [lines[2]]
+    assert tv_ip in lines[2] and tv_mac in lines[2]
+    assert "ninguno nuevo" in lines[3]  # y a la tercera ya no lo repite
+    assert len(sent) == 1 and tv_ip in sent[0][1]
