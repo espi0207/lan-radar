@@ -15,3 +15,6 @@ avisa:
   pulsa *Abrir igualmente*. En macOS 15 o posterior también pregunta si puede buscar
   aparatos en la red local: dile que sí.
 - **Linux**: `sudo apt install ./lan-radar-linux.deb`
+
+Cada instalador lleva un certificado firmado por GitHub de que sale de este código. Para comprobarlo, con
+[GitHub CLI](https://cli.github.com) 2.49 o posterior: `gh attestation verify <archivo> -R espi0207/lan-radar`
