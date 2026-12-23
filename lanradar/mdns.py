@@ -15,6 +15,7 @@ Como las preguntas no salen del puerto 5353, los aparatos contestan solo a quien
 from __future__ import annotations
 
 import ipaddress
+from collections import Counter
 from dataclasses import dataclass, field
 
 from . import dns, udp
@@ -23,6 +24,8 @@ from .catalog import ASK_DIRECTLY
 GROUP = "224.0.0.251"
 PORT = 5353
 META = "_services._dns-sd._udp.local"
+# Los que se apuntan de cada aparato. Uno de verdad anuncia una docena; con miles inventados, juntarlos no acababa.
+MAX_SERVICES = 200
 
 
 @dataclass
@@ -68,9 +71,30 @@ class Collector:
         self.host_ip: dict[str, ipaddress.IPv4Address] = {}  # «iphone-de-ana.local» → IP
         self.instances: dict[str, dict] = {}  # nombre completo en minúsculas → datos
         self.models: dict[str, tuple] = {}  # nombre del aparato → (modelo, quién lo ha dicho)
+        self.counts: Counter = Counter()  # (qué, IP) → cuántos ha anunciado
 
     def info(self, ip) -> Info:
         return self.by_ip.setdefault(ip, Info())
+
+    def _fits(self, what: str, source) -> bool:
+        """¿Cabe uno más de este aparato? Y lo cuenta."""
+        self.counts[what, source] += 1
+        return self.counts[what, source] <= MAX_SERVICES
+
+    def _entry(self, source, fullname: str, label: str, stype: str) -> dict:
+        """El anuncio con ese nombre. Si el aparato ya ha mandado demasiados, uno que no se guarda."""
+        key = fullname.lower()
+        if key not in self.instances:
+            entry = {"name": label, "type": stype, "source": source}
+            if not self._fits("servicio", source):
+                return entry
+            self.instances[key] = entry
+        return self.instances[key]
+
+    def _add_type(self, source, stype: str) -> None:
+        known = self.types.setdefault(source, set())
+        if len(known) < MAX_SERVICES:
+            known.add(stype)
 
     def handle(self, ip: str, _port: int, data: bytes) -> None:
         try:
@@ -101,18 +125,16 @@ class Collector:
                 if ip == source:
                     self.info(source).hostname = target
             elif lname == META:
-                self.types.setdefault(source, set()).add(_short_type(target))
+                self._add_type(source, _short_type(target))
             else:
                 label, stype = _split_instance(target)
                 if stype:
-                    entry = self.instances.setdefault(target.lower(), {"name": label, "type": stype})
-                    entry.setdefault("source", source)
-                    self.types.setdefault(source, set()).add(stype)
+                    self._entry(source, target, label, stype)
+                    self._add_type(source, stype)
         elif record.type == dns.SRV and isinstance(record.data, tuple):
             label, stype = _split_instance(name)
             if stype:
-                entry = self.instances.setdefault(lname, {"name": label, "type": stype})
-                entry.setdefault("source", source)
+                entry = self._entry(source, lname, label, stype)
                 entry["port"], entry["target"] = record.data[2], record.data[3].rstrip(".").lower()
         elif record.type == dns.TXT and isinstance(record.data, list):
             label, stype = _split_instance(name)
@@ -120,11 +142,10 @@ class Collector:
                 # Se reparte al final: quien contesta puede ser un «sleep proxy» (un Apple TV
                 # que responde por un Mac dormido) y el modelo es del aparato con ese nombre.
                 model = dns.txt_dict(record.data).get("model", "")
-                if model:
+                if model and (label.lower() in self.models or self._fits("modelo", source)):
                     self.models[label.lower()] = (model, source)
             elif stype:
-                entry = self.instances.setdefault(lname, {"name": label, "type": stype})
-                entry.setdefault("source", source)
+                entry = self._entry(source, lname, label, stype)
                 entry["txt"] = dns.txt_dict(record.data)
         elif record.type == dns.HINFO and isinstance(record.data, list):
             self.info(source).hinfo = " ".join(record.data).strip()
@@ -138,17 +159,13 @@ class Collector:
             if any(s.type == entry["type"] and s.name == entry["name"] for s in info.services):
                 continue
             info.services.append(Service(entry["type"], entry["name"], entry.get("port", 0), entry.get("txt", {})))
+        # La IP del aparato que anuncia otros servicios con ese mismo nombre, si se sabe.
+        owners: dict[str, ipaddress.IPv4Address] = {}
+        for entry in self.instances.values():
+            if entry.get("target") in self.host_ip:
+                owners.setdefault(entry["name"].lower(), self.host_ip[entry["target"]])
         for label, (model, source) in self.models.items():
-            # La IP del aparato que anuncia otros servicios con ese mismo nombre, si se sabe.
-            owner = next(
-                (
-                    self.host_ip[e["target"]]
-                    for e in self.instances.values()
-                    if e["name"].lower() == label and e.get("target") in self.host_ip
-                ),
-                source,
-            )
-            self.info(owner).model = model
+            self.info(owners.get(label, source)).model = model
         for info in self.by_ip.values():
             info.services.sort(key=lambda s: (s.type, s.name))
         return {ip: info for ip, info in self.by_ip.items() if info.hostname or info.services or info.model}
@@ -184,11 +201,12 @@ def _follow_up(collector: Collector, asked: set, port: int) -> list[tuple[bytes,
     el anuncio entero (nombre, puerto, detalles); y, por cada nombre, su ficha
     (_device-info, donde los aparatos de Apple dicen el modelo)."""
     packets = []
+    by_source: dict = {}
+    for entry in collector.instances.values():
+        by_source.setdefault(entry["source"], []).append(entry)
     for ip, types in collector.types.items():
         wanted = [(f"{t}.local", dns.PTR) for t in sorted(types) if t != "_device-info._tcp"]
-        for entry in list(collector.instances.values()):
-            if entry.get("source") != ip:
-                continue
+        for entry in by_source.get(ip, []):
             if "txt" not in entry or "port" not in entry:
                 wanted.append((f"{entry['name']}.{entry['type']}.local", dns.ANY))
             label = entry["name"].split("@")[-1]  # AirPlay de audio: «A1B2C3D4E5F6@Salón»

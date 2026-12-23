@@ -22,6 +22,7 @@ from . import parallel, udp
 GROUP = "239.255.255.250"
 PORT = 1900
 MAX_XML = 256 * 1024
+MAX_DEVICES = 50  # los que puede llevar dentro una ficha; uno de verdad, tres o cuatro
 SEARCH_TARGETS = ["ssdp:all", "upnp:rootdevice"]
 FIELDS = ("friendlyName", "manufacturer", "modelName", "modelNumber", "modelDescription", "deviceType")
 
@@ -101,6 +102,8 @@ def parse_description(text: str) -> list[Device]:
                 values[name] = " ".join(child.text.split())[:200]
         if values:
             devices.append(Device(**values))
+        if len(devices) == MAX_DEVICES:
+            break
     return devices
 
 
@@ -148,7 +151,8 @@ def query(
         info = found.setdefault(source, Info())
         info.server = info.server or headers.get("server", "")[:200]
         if target := headers.get("st") or headers.get("nt"):
-            info.targets.add(target[:200])
+            if len(info.targets) < MAX_DEVICES:
+                info.targets.add(target[:200])
         location = headers.get("location", "")
         if location and location_allowed(location, source) and len(info.locations) < 4:
             info.locations.add(location)
