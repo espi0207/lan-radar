@@ -49,6 +49,7 @@ class Result:
     services_checked: bool = True
     network_key: str = ""
     first_scan: bool = False
+    warning: str = ""  # la lista de conocidos no se ha podido leer
     devices: list[Device] = field(default_factory=list)
     missing: list[dict] = field(default_factory=list)  # vistos otras veces, ahora no
 
@@ -163,6 +164,7 @@ def scan(
     if history is not None:
         result.missing = history.record(key, str(local.network), devices, started, network=local.network)
         result.first_scan = history.is_first_scan(key)
+        result.warning = history.warning
         for device in devices:
             device.notes = observations(device)  # ahora que se sabe cuáles son nuevos
         history.save()

@@ -74,6 +74,8 @@ def print_result(result: Result, detail: bool) -> None:
             + paint(f"Nuevos desde la última vez: {len(new)}.", "green", "bold")
             + " Si alguno no te suena, mira su ficha (--detalle) o búscalo en la lista de tu router."
         )
+    elif result.warning:
+        print("\n" + paint(result.warning, "yellow", "bold"))
     elif result.first_scan:
         print("\nEs la primera vez que miro esta red. Desde la próxima te diré qué aparatos son nuevos.")
     if result.missing:
@@ -112,7 +114,9 @@ def run_watch(args: argparse.Namespace, sleep=time.sleep, rounds: int | None = N
         except OSError as exc:  # el wifi se cae un momento, o el portátil acaba de despertar
             print(paint(f"{now}  no he podido mirar: {exc.strerror or exc}", "yellow"), flush=True)
             continue
-        if result.first_scan:
+        if result.warning:
+            print(paint(f"{now}  {result.warning}", "yellow", "bold"), flush=True)
+        elif result.first_scan:
             print(f"{now}  {len(result.devices)} aparatos. Es la primera vez: a partir de ahora aviso de los nuevos.")
         new = [d for d in result.devices if d.is_new]
         for device in new:
@@ -173,6 +177,9 @@ def run_rename(args: argparse.Namespace) -> int:
     known = history.network(key)["devices"]
     wanted = who.strip().upper()
     match = next((k for k, v in known.items() if k.upper() == wanted or v.get("ip") == who.strip()), None)
+    if history.warning:
+        print(history.warning, file=sys.stderr)
+        return 1
     if match is None:
         print(f"No conozco ningún aparato «{who}» en esta red. Pasa antes lan-radar para que lo vea.", file=sys.stderr)
         return 1
