@@ -196,6 +196,8 @@ class App:
         extras = []
         if new:
             extras.append(f"{new} nuevo{'s' if new > 1 else ''} desde la última vez (en verde)")
+        elif result.warning:
+            extras.append(result.warning.rstrip("."))
         elif result.first_scan:
             extras.append("Es la primera vez que miro esta red: desde la próxima te diré qué aparatos son nuevos")
         if alerts:

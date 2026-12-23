@@ -57,16 +57,50 @@ def network_key(network: str, gateway_mac: str = "") -> str:
     return f"router:{gateway_mac}" if gateway_mac else f"red:{network}"
 
 
+def _well_formed(data) -> bool:
+    if not isinstance(data, dict) or not isinstance(data.get("networks"), dict):
+        return False
+    return all(
+        isinstance(net, dict)
+        and isinstance(net.get("scans"), int)
+        and isinstance(net.get("devices"), dict)
+        and all(isinstance(device, dict) for device in net["devices"].values())
+        for net in data["networks"].values()
+    )
+
+
 class History:
     def __init__(self, path: Path | None = None):
         self.path = path or data_dir() / FILE
         self.data = {"version": 1, "networks": {}}
+        self.warning = ""
         try:
             loaded = json.loads(self.path.read_text(encoding="utf-8"))
-            if isinstance(loaded, dict) and isinstance(loaded.get("networks"), dict):
-                self.data = loaded
-        except (OSError, ValueError):
-            pass  # la primera vez no hay archivo; si está roto, se empieza de cero
+        except FileNotFoundError:
+            return  # la primera vez no hay archivo
+        except (OSError, ValueError, RecursionError):
+            loaded = None
+        if _well_formed(loaded):
+            self.data = loaded
+        else:
+            self._set_aside()
+
+    def _set_aside(self) -> None:
+        """No se puede leer: se aparta en vez de escribir encima, y se dice. Empezar de cero en
+        silencio haría pasar por conocido a cualquiera que ya esté dentro."""
+        aside = self.path.with_name(self.path.name + ".roto")
+        n = 2
+        while aside.exists():
+            aside = self.path.with_name(f"{self.path.name}.roto{n}")
+            n += 1
+        try:
+            self.path.rename(aside)
+        except OSError:
+            aside = self.path
+        self.warning = (
+            f"No he podido leer la lista de aparatos conocidos, así que empiezo de cero: hoy no sé cuáles son "
+            f"nuevos. Repásalos todos. La de antes está en {aside}."
+        )
 
     def network(self, key: str) -> dict:
         return self.data["networks"].setdefault(key, {"label": "", "scans": 0, "devices": {}})
